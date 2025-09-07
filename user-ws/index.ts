@@ -16,7 +16,7 @@ wss.on('connection', function connection(ws) {
 
 
   ws.on('message', function message(data: string) {
-    console.log('received: %s', data);
+    // console.log('received: %s', data);
     const parsedData = JSON.parse(data);
     const room = parsedData.room;
     if(!room) ws.send("Please provide the room")
@@ -40,7 +40,12 @@ wss.on('connection', function connection(ws) {
     if(parsedData.type == "chat"){
         if (!parsedData.message) return ws.send("No messages provided")
         const room = parsedData.room;
-        rooms[room]?.sockets.map(ws => ws.send(parsedData.message))
+        rooms[room]?.sockets.map(ws => ws.send(JSON.stringify({
+            type : "message",
+            message : parsedData.message
+        }
+        )
+        ))
     }
     
 
@@ -48,6 +53,21 @@ wss.on('connection', function connection(ws) {
 
 
 
+
+  // delete on close
+    ws.on('close', function close() {
+        console.log('disconnected');
+        // find and remove the socket from all rooms
+        Object.keys(rooms).forEach(roomName => {
+            const room = rooms[roomName];
+            room.sockets = room.sockets.filter(s => s !== ws);
+            // if no sockets left, delete the room
+            if(room.sockets.length === 0){
+                delete rooms[roomName];
+            }
+        });
+        console.log("rooms after disconnection :: ", rooms);
+    });
 
 
 //   ws.send('something');
