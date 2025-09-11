@@ -1,46 +1,41 @@
 import { WebSocketServer, WebSocket as WebSocketWSType } from "ws";
+
 const WS_RELAY_PORT = 9000;
 
-
-let servers : WebSocketWSType[] = []
-
-
-
+const servers = new Set<WebSocketWSType>();
 
 const relayerWs = new WebSocketServer({ port: WS_RELAY_PORT }, () => {
-  console.log(`Websocket relayer is running on port : `, WS_RELAY_PORT);
+  console.log(`🟢 Relayer running on port ${WS_RELAY_PORT}`);
 });
 
 relayerWs.on("error", (err) => {
-    console.error("Relayer WS error : ", err);
-})
+  console.error("🚨 Relayer WS server error:", err);
+});
 
-
-
-
-
-relayerWs.on("connection", function connection(ws) {
-  ws.on("error", console.error);
-
-  servers.push(ws);
-  console.log("New server connected. Total connected servers: ", servers.length);
-    
+relayerWs.on("connection", (ws) => {
+  console.log("🔗 New server connected to relayer");
+  servers.add(ws);
+  console.log(`📊 Total connected servers: ${servers.size}`);
 
   ws.on("message", (data: string) => {
-    // Broadcast incoming message to all connected servers
+    console.log("📤 Relayer received data:", data);
 
     servers.forEach((server) => {
-      if (server !== ws && server.readyState === WebSocketWSType.OPEN) {
+      if (server.readyState === WebSocketWSType.OPEN) {
         server.send(data);
       }
     });
-    
   });
-});
 
+  ws.on("close", () => {
+    console.log("❌ Server disconnected from relayer");
+    servers.delete(ws);
+    console.log(`📉 Total connected servers: ${servers.size}`);
+  });
 
-relayerWs.on("close", () => {
-  console.log("A server disconnected from relayer");
-  servers = servers.filter((server) => server.readyState === WebSocketWSType.OPEN);
-  console.log("Total connected servers: ", servers.length);
+  ws.on("error", (err) => {
+    console.error("🚨 Relayer connected server error:", err);
+    servers.delete(ws);
+    console.log(`📉 Total connected servers after error cleanup: ${servers.size}`);
+  });
 });

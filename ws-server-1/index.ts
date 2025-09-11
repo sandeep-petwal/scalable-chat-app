@@ -1,9 +1,10 @@
 import { WebSocketServer, WebSocket as WebSocketWSType } from "ws";
+
 const WS_SERVER_1_PORT = 8001;
 const WS_RELAY_PORT = 9000;
 
 const wss_1 = new WebSocketServer({ port: WS_SERVER_1_PORT }, () => {
-  console.log(`Websocket server 1 is running on port : ${WS_SERVER_1_PORT}`);
+  console.log(`🚀 [Server 1] WebSocket Server running on port ${WS_SERVER_1_PORT}`);
 });
 
 interface Room {
@@ -11,75 +12,108 @@ interface Room {
 }
 const rooms: Record<string, Room> = {};
 
-
-// relayer
 const relayerWS = new WebSocket(`ws://localhost:${WS_RELAY_PORT}`);
+
 relayerWS.onopen = () => {
-  console.log("Connected to relayer from server 1");
+  console.log(`✅ [Server 1] Connected to relayer at ws://localhost:${WS_RELAY_PORT}`);
 };
+
 relayerWS.onerror = (err) => {
-  console.error("Relayer WS error on server 1 : ", err);
+  console.error(`🚨 [Server 1] Relayer connection error:`, err);
 };
 
 relayerWS.onmessage = ({ data }) => {
-  const parsedData = JSON.parse(data.toString());
-  const { room, type } = parsedData;
-  if (!room || !type || type !== "chat") return;
+  try {
+    const parsedData = JSON.parse(data.toString());
+    const { room, type, message } = parsedData;
+    if (!room || !type || type !== "chat") return;
 
-  // brodcast to all clients in the room in the server 1
-  rooms[room]?.sockets.map((ws) =>
-    ws.send(
-      JSON.stringify({
-        type: "message",
-        message: parsedData.message,
-      })
-    )
-  );
+    console.log(`📥 [Server 1] Received chat message from relayer for room "${room}":`, message);
+
+    const roomSockets = rooms[room]?.sockets;
+    if (roomSockets) {
+      roomSockets.forEach((ws) => {
+        if (ws.readyState === WebSocketWSType.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: "chat",
+              message,
+            })
+          );
+          console.log(`🔔 [Server 1] Forwarded message to client in room "${room}"`);
+        }
+      });
+    } else {
+      console.log(`⚠️ [Server 1] No clients connected in room "${room}" to forward message`);
+    }
+  } catch (error) {
+    console.error(`🚨 [Server 1] Failed to parse/process message from relayer:`, error);
+  }
 };
 
-
-
-// The Websocker server 1
+// WebSocket Server connection handler
 wss_1.on("connection", function connection(ws) {
-  ws.on("error", console.error);
+  console.log(`🔗 [Server 1] New client connected`);
+
+  ws.on("error", (err) => console.error(`🚨 [Server 1] Client connection error:`, err));
 
   ws.on("message", (data: string) => {
-    const parsedData = JSON.parse(data);
-    const room = parsedData.room;
-    if (!room) ws.send("Please provide the room");
+    try {
+      const parsedData = JSON.parse(data.toString());
+      console.log(`📨 [Server 1] Message from client:`, parsedData);
 
-    // check if it join room request
-    if (parsedData.type == "join-room") {
-      if (!rooms[room]) {
-        console.log("room does not exists yet : ", room);
-        rooms[room] = {
-          sockets: [],
-        };
+      const room = parsedData.room;
+      if (!room) {
+        const msg = { error: "Please provide a room" };
+        ws.send(JSON.stringify(msg));
+        console.warn(`⚠️ [Server 1] Client sent invalid data without room`);
+        return;
       }
 
-      console.log("room joined : ", room, "on server 1");
-      rooms[room].sockets.push(ws);
-    }
+      if (parsedData.type === "join-room") {
+        if (!rooms[room]) {
+          console.log(`[Server 1] Creating new room: "${room}"`);
+          rooms[room] = { sockets: [] };
+        }
 
-    // if it is chat then send it to relayer
-    if (parsedData.type == "chat") {
-        relayerWS.send(data)    
+        rooms[room].sockets.push(ws);
+        console.log(`[Server 1] Client joined room "${room}", total clients: ${rooms[room].sockets.length}`);
+      }
+
+      if (parsedData.type === "chat") {
+        if (relayerWS.readyState === WebSocket.OPEN) {
+          relayerWS.send(data.toString());
+          console.log(`[Server 1] Relayed chat message to relayer`);
+        } else {
+          console.error(`[Server 1] Cannot relay message, relayer not connected`);
+        }
+      }
+    } catch (error) {
+      console.error(`[Server 1] Failed to process client message:`, error);
+      ws.send(JSON.stringify({ error: "Invalid message format" }));
     }
   });
-});
 
+  ws.on("close", () => {
+    console.log(`❌ [Server 1] Client disconnected`);
+    cleanupRooms();
+  });
 
-wss_1.on("close", () => {
-  console.log("A client disconnected from server 1");
-  // Clean up rooms by removing closed sockets
-  for (const room in rooms) {
-    rooms[room].sockets = rooms[room].sockets.filter(
-      (socket) => socket.readyState === WebSocketWSType.OPEN
-    );
-    // If the room is empty, delete it
-    if (rooms[room].sockets.length === 0) {
-      delete rooms[room];
-      console.log(`Room ${room} deleted as it became empty`);
+  function cleanupRooms() {
+    console.log(`[Server 1] Running cleanup of rooms...`);
+    for (const room in rooms) {
+      const before = rooms[room].sockets.length;
+      rooms[room].sockets = rooms[room].sockets.filter(
+        (socket) => socket.readyState === WebSocketWSType.OPEN
+      );
+      const after = rooms[room].sockets.length;
+
+      if (after === 0) {
+        delete rooms[room];
+        console.log(`🧹 [Server 1] Room "${room}" deleted (was ${before}, now empty)`);
+      } else if (before !== after) {
+        console.log(`🧹 [Server 1] Cleaned disconnected sockets in room "${room}": before=${before}, after=${after}`);
+      }
     }
   }
-})
+});
